@@ -211,6 +211,8 @@ interface IssueFinding {
   comment: string;
   /** the form's spirit score, see _spiritText_, "" when there is not one form */
   spirit: string;
+  /** the Score column, when the finding is about several games, otherwise worked out from game */
+  score?: string;
 }
 
 /**
@@ -591,19 +593,42 @@ function _duplicateFindings_(
 }
 
 /**
- * Details text of a MULTIPLE-LOW-SCORE issue, when the team received enough low scores at the tournament
+ * the MULTIPLE-LOW-SCORE finding of one team at one tournament, when it received enough low scores
  * pure, never modifies its arguments
+ * Game, Opponent, Score, Spirit and Comment have one entry per low score, separated by a blank line,
+ * in the order the forms were submitted, "-" for a low score with no game
  *
+ * @param event     the tournament
+ * @param team      the team
  * @param received  every counted form the team received at the tournament
+ * @param gameOf    "Schedule URL|game code" → game, for the Score column
  * @param settings  thresholds
- * @returns the text, "" when there are fewer low scores than the policy count
+ * @returns the finding, null when there are fewer low scores than the policy count
  */
-function _multipleLowScoreText_(received: ResponseRecord[], settings: IssueSettings): string {
-  const low = received.filter((r) => _responseTotal_(r) <= settings.multipleLowScoreAtOrBelow);
-  if (low.length < settings.multipleLowScoreCount) return "";
-  const list = low.map((r) => `${_responseTotal_(r)} from ${r.scorer}${r.game === "" ? "" : ` (${r.game})`}`);
-  return `Received a total of ${settings.multipleLowScoreAtOrBelow} or below ${low.length} times, `
-    + `${settings.multipleLowScoreCount} or more is policy\n\nLow scores: ${list.join(", ")}`;
+function _multipleLowScoreFinding_(
+  event: EventRecord,
+  team: string,
+  received: ResponseRecord[],
+  gameOf: Map<string, GameRecord>,
+  settings: IssueSettings,
+): IssueFinding | null {
+  const low = received
+    .filter((r) => _responseTotal_(r) <= settings.multipleLowScoreAtOrBelow)
+    .sort((a, b) => _compareDates_(a.timestamp, b.timestamp));
+  if (low.length < settings.multipleLowScoreCount) return null;
+  const lines = (text: (r: ResponseRecord) => string) => low.map(text).join("\n\n");
+  return {
+    category: "multipleLowScore",
+    event,
+    team,
+    game: lines((r) => r.game === "" ? "-" : r.game),
+    opponent: lines((r) => r.scorer),
+    score: lines((r) => r.game === "" ? "-" : _scoreText_(gameOf.get(`${event.scheduleUrl}|${r.game}`), team) || "-"),
+    spirit: lines(_spiritText_),
+    comment: low.filter((r) => r.comment !== "").map((r) => `${r.scorer}:\n${_quoted_(r.comment)}`).join("\n\n"),
+    text: `Received a total of ${settings.multipleLowScoreAtOrBelow} or below ${low.length} times: `
+      + low.map((r) => `${r.scorer} (${_responseTotal_(r)})`).join(", "),
+  };
 }
 
 /**
@@ -695,7 +720,7 @@ function _averageText_(
  * submission checks need the tournament's schedule, and skip international tournaments
  *   a team's games are the played games on the tournament's schedule,
  *   the teams are those in the tournament's responses, so divisions sharing a schedule stay apart
- * the multiple low score check uses counted scores the team received
+ * the multiple low score check uses counted scores the team received, its columns list each low score
  * average checks use counted scores, a team gets at most one of Immediate and Monitoring,
  *   with the club's earlier averages below either threshold this season as context
  *
@@ -715,6 +740,7 @@ function _tournamentFindings_(
 ): IssueFinding[] {
   const findings: IssueFinding[] = [];
   const averages = _teamAverages_(responses, events);
+  const gameOf = new Map(games.map((g) => [`${g.scheduleUrl}|${g.game}`, g]));
 
   for (const event of events) {
     const atEvent = responses.filter((r) => r.spiritFormUrl === event.spiritFormUrl);
@@ -753,8 +779,8 @@ function _tournamentFindings_(
       }
 
       const received = atEvent.filter((r) => r.counted && _teamKey_(r.receiver) === key);
-      const lowText = _multipleLowScoreText_(received, settings);
-      if (lowText !== "") tournament("multipleLowScore", lowText);
+      const low = _multipleLowScoreFinding_(event, team, received, gameOf, settings);
+      if (low) findings.push(low);
 
       const average = averages.find((a) => a.event === event && _teamKey_(a.team) === key);
       if (!average) continue;
@@ -861,7 +887,8 @@ function _issuesFromFindings_(
         tournamentDate: first.event.startDate,
         game: first.game,
         opponent: first.opponent,
-        score: first.game === "" ? "" : _scoreText_(gameOf.get(`${first.event.scheduleUrl}|${first.game}`), first.team),
+        score: first.score
+          ?? (first.game === "" ? "" : _scoreText_(gameOf.get(`${first.event.scheduleUrl}|${first.game}`), first.team)),
         spirit: grouped.find((f) => f.spirit !== "")?.spirit ?? "",
         comment: grouped.find((f) => f.comment !== "")?.comment ?? "",
         team: first.team,
