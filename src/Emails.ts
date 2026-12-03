@@ -137,7 +137,7 @@ const MULTIPLE_EMAIL_CODE = "MULTIPLE";
 const DEFAULT_EMAIL_TEMPLATES: Readonly<
   Partial<Record<IssueCategoryKey, { enabled: boolean; subject: string; body: string }>>
 > = Object.freeze({
-  lowScore: {
+  singleLowScore: {
     enabled: true,
     subject: "Low spirit score - {tournament_name}",
     body: "Dear {club_name},\n\n"
@@ -191,6 +191,13 @@ const DEFAULT_EMAIL_TEMPLATES: Readonly<
       + "{team_name} did not submit any spirit scores at {tournament_name}, "
       + "for games against {missing_opponents}.\n\n"
       + "Please do not submit them now, but make sure your captains submit scores after every game at future events."
+      + EMAIL_SIGN_OFF,
+  },
+  multipleLowScore: {
+    enabled: true,
+    subject: "Low spirit scores - {tournament_name}",
+    body: "Dear {club_name},\n\n"
+      + "{team_name} received multiple low spirit scores at {tournament_name}.\n\n{details}"
       + EMAIL_SIGN_OFF,
   },
   underSubmitted: {

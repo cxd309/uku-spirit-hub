@@ -91,7 +91,7 @@ const ISSUE_LEVELS = Object.freeze({ PLAY: "Play", SCORING: "Scoring", TOURNAMEN
  * level says which kind of issue it adds to
  */
 const ISSUE_CATEGORIES = Object.freeze({
-  lowScore: { code: "LOW-SCORE", level: ISSUE_LEVELS.PLAY },
+  singleLowScore: { code: "SINGLE-LOW-SCORE", level: ISSUE_LEVELS.PLAY },
   dangerousPlay: { code: "DANGEROUS-PLAY", level: ISSUE_LEVELS.PLAY },
   cheating: { code: "CHEATING", level: ISSUE_LEVELS.PLAY },
   harassment: { code: "HARASSMENT", level: ISSUE_LEVELS.PLAY },
@@ -104,6 +104,7 @@ const ISSUE_CATEGORIES = Object.freeze({
   noSuchGame: { code: "NO-SUCH-GAME", level: ISSUE_LEVELS.SCORING },
   duplicate: { code: "DUPLICATE", level: ISSUE_LEVELS.SCORING },
   noScores: { code: "NO-SCORES", level: ISSUE_LEVELS.TOURNAMENT },
+  multipleLowScore: { code: "MULTIPLE-LOW-SCORE", level: ISSUE_LEVELS.TOURNAMENT },
   underSubmitted: { code: "UNDER-SUBMITTED", level: ISSUE_LEVELS.TOURNAMENT },
   immediateAverage: { code: "IMMEDIATE-AVERAGE", level: ISSUE_LEVELS.TOURNAMENT },
   monitoringAverage: { code: "MONITORING-AVERAGE", level: ISSUE_LEVELS.TOURNAMENT },
@@ -140,7 +141,7 @@ function _keywordPattern_(words: string[]): RegExp | null {
 }
 
 /**
- * key of one issue check, e.g. "lowScore"
+ * key of one issue check, e.g. "singleLowScore"
  */
 type IssueCategoryKey = keyof typeof ISSUE_CATEGORIES;
 
@@ -296,7 +297,6 @@ function _gameFindings_(
   settings: IssueSettings,
 ): IssueFinding[] {
   const eventByUrl = new Map(events.map((e) => [e.spiritFormUrl, e]));
-  const lowByReceiver = _lowScoresByReceiver_(responses, settings);
   const findings: IssueFinding[] = [];
 
   for (const r of responses) {
@@ -320,9 +320,8 @@ function _gameFindings_(
     if (r.match === MATCH_RESULTS.DUPLICATE) continue;
 
     const total = _responseTotal_(r);
-    if (total <= settings.lowScoreAtOrBelow) {
-      const low = lowByReceiver.get(`${r.spiritFormUrl}|${_teamKey_(r.receiver)}`) ?? [];
-      play("lowScore", _lowScoreText_(r, low, settings));
+    if (total <= settings.singleLowScoreAtOrBelow) {
+      play("singleLowScore", `Received a total of ${settings.singleLowScoreAtOrBelow} or below`);
     }
     const minimums = SCORE_KEYS.filter((key) => r[key] === settings.categoryMinimum);
     if (minimums.length > 0) {
@@ -592,39 +591,19 @@ function _duplicateFindings_(
 }
 
 /**
- * every counted total at or below the low score threshold, by tournament and receiving team
+ * Details text of a MULTIPLE-LOW-SCORE issue, when the team received enough low scores at the tournament
  * pure, never modifies its arguments
  *
- * @param responses  every response
- * @param settings   thresholds
- * @returns "Spirit Form URL|receiver key" → its low scores in the order given
- */
-function _lowScoresByReceiver_(responses: ResponseRecord[], settings: IssueSettings): Map<string, ResponseRecord[]> {
-  const low: Map<string, ResponseRecord[]> = new Map();
-  for (const r of responses) {
-    if (!r.counted || _responseTotal_(r) > settings.lowScoreAtOrBelow) continue;
-    const key = `${r.spiritFormUrl}|${_teamKey_(r.receiver)}`;
-    low.set(key, [...(low.get(key) ?? []), r]);
-  }
-  return low;
-}
-
-/**
- * Details text of a low score, with the team's other low scores at the tournament when it has any,
- * as two or more meets the policy
- *
- * @param r         the low score
- * @param allLow    every low score the team received at the tournament, including this one
+ * @param received  every counted form the team received at the tournament
  * @param settings  thresholds
- * @returns the text
+ * @returns the text, "" when there are fewer low scores than the policy count
  */
-function _lowScoreText_(r: ResponseRecord, allLow: ResponseRecord[], settings: IssueSettings): string {
-  const text = `Received a total of ${settings.lowScoreAtOrBelow} or below`;
-  const others = allLow.filter((x) => x !== r);
-  if (others.length === 0) return text;
-  const list = others.map((x) => `${_responseTotal_(x)} from ${x.scorer}${x.game === "" ? "" : ` (${x.game})`}`);
-  const met = allLow.length >= settings.lowScoreCount ? `, ${settings.lowScoreCount} or more is policy` : "";
-  return `${text}\n\nAlso received ${list.join(", ")}: ${allLow.length} at this tournament${met}`;
+function _multipleLowScoreText_(received: ResponseRecord[], settings: IssueSettings): string {
+  const low = received.filter((r) => _responseTotal_(r) <= settings.multipleLowScoreAtOrBelow);
+  if (low.length < settings.multipleLowScoreCount) return "";
+  const list = low.map((r) => `${_responseTotal_(r)} from ${r.scorer}${r.game === "" ? "" : ` (${r.game})`}`);
+  return `Received a total of ${settings.multipleLowScoreAtOrBelow} or below ${low.length} times, `
+    + `${settings.multipleLowScoreCount} or more is policy\n\nLow scores: ${list.join(", ")}`;
 }
 
 /**
@@ -716,6 +695,7 @@ function _averageText_(
  * submission checks need the tournament's schedule, and skip international tournaments
  *   a team's games are the played games on the tournament's schedule,
  *   the teams are those in the tournament's responses, so divisions sharing a schedule stay apart
+ * the multiple low score check uses counted scores the team received
  * average checks use counted scores, a team gets at most one of Immediate and Monitoring,
  *   with the club's earlier averages below either threshold this season as context
  *
@@ -771,6 +751,10 @@ function _tournamentFindings_(
           }
         }
       }
+
+      const received = atEvent.filter((r) => r.counted && _teamKey_(r.receiver) === key);
+      const lowText = _multipleLowScoreText_(received, settings);
+      if (lowText !== "") tournament("multipleLowScore", lowText);
 
       const average = averages.find((a) => a.event === event && _teamKey_(a.team) === key);
       if (!average) continue;

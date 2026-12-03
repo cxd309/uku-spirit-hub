@@ -13,11 +13,10 @@ const ISSUE_RULE_HEADERS = Object.freeze(
 const DEFAULT_ISSUE_RULES: Readonly<
   Record<IssueCategoryKey, { value1: number | string; value2: number | string; description: string }>
 > = Object.freeze({
-  lowScore: {
+  singleLowScore: {
     value1: 6,
-    value2: 2,
-    description: "Play, policy: received a total of Value 1 or below. "
-      + "Details say when the team has Value 2 or more of them at the tournament, the policy trigger",
+    value2: "",
+    description: "Play: received a total of Value 1 or below in a game",
   },
   dangerousPlay: {
     value1: "dangerous, danger, reckless, unsafe",
@@ -79,6 +78,11 @@ const DEFAULT_ISSUE_RULES: Readonly<
     value2: "",
     description: "Tournament, policy: a team submitted no scores at a tournament",
   },
+  multipleLowScore: {
+    value1: 6,
+    value2: 2,
+    description: "Tournament, policy: a team received a total of Value 1 or below in Value 2 or more games",
+  },
   underSubmitted: {
     value1: 50,
     value2: "",
@@ -102,10 +106,12 @@ const DEFAULT_ISSUE_RULES: Readonly<
 interface IssueSettings {
   /** which checks add issues */
   enabled: Record<IssueCategoryKey, boolean>;
-  /** a total at or below this is a low score */
-  lowScoreAtOrBelow: number;
+  /** a total at or below this in a game is a single low score */
+  singleLowScoreAtOrBelow: number;
+  /** a total at or below this counts towards multiple low scores */
+  multipleLowScoreAtOrBelow: number;
   /** this many low scores at a tournament meets the policy */
-  lowScoreCount: number;
+  multipleLowScoreCount: number;
   /** words that flag a comment, for each comment keyword check */
   commentKeywords: Record<typeof COMMENT_KEYWORD_CHECKS[number], string[]>;
   /** receiving this in a category is an issue */
@@ -245,8 +251,9 @@ function _readIssueSettings_(): IssueSettings {
   const keys = _issueCategoryKeys_();
   return {
     enabled: Object.fromEntries(keys.map((key) => [key, rowOf(key).enabled])) as Record<IssueCategoryKey, boolean>,
-    lowScoreAtOrBelow: number("lowScore", 1),
-    lowScoreCount: number("lowScore", 2),
+    singleLowScoreAtOrBelow: number("singleLowScore", 1),
+    multipleLowScoreAtOrBelow: number("multipleLowScore", 1),
+    multipleLowScoreCount: number("multipleLowScore", 2),
     commentKeywords: {
       dangerousPlay: items("dangerousPlay", 1),
       cheating: items("cheating", 1),
